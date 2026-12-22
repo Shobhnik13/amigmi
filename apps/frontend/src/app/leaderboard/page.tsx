@@ -4,16 +4,8 @@ import React, { useEffect, useLayoutEffect, useState, useCallback, useRef } from
 import Link from 'next/link';
 import Image from 'next/image';
 import api, { hasToken } from '@/lib/api';
+import { exportLeaderboard, type LbResponse, type Period } from '@/lib/export-leaderboard';
 import { useWindowWidth } from '@/lib/use-responsive';
-
-interface LbEntry {
-  username: string; avatarUrl: string | null;
-  totalCostUsd: string | null; totalInputTokens: string | null;
-  totalOutputTokens: string | null; totalCacheReadTokens: string | null; totalCacheWriteTokens: string | null;
-}
-interface LbResponse { leaderboard: LbEntry[]; total: number; period: string; }
-
-type Period = 'all_time' | 'monthly' | 'weekly' | 'daily';
 
 const ink     = '#f0ece0';
 const bg      = '#0f0d0b';
@@ -104,6 +96,16 @@ function RefreshIcon({ spinning }: { spinning: boolean }) {
   );
 }
 
+function DownloadIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M4 21h16" />
+    </svg>
+  );
+}
+
 const periodPill: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', minHeight: 36, padding: '0 15px', borderRadius: 999, fontWeight: 900, fontSize: '0.76rem', textTransform: 'uppercase', letterSpacing: '0.05em', cursor: 'pointer', fontFamily: 'inherit', transition: 'all 0.12s' };
 const pagBtn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 36, padding: '0 14px', border: `3px solid ${ink}`, borderRadius: 12, fontWeight: 900, fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.04em', fontFamily: 'inherit' };
 const refreshBtn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 7, minHeight: 36, padding: '0 14px', border: `3px solid ${ink}`, borderRadius: 999, background: cyan, color: bg, fontWeight: 900, fontSize: '0.76rem', textTransform: 'uppercase', letterSpacing: '0.05em', fontFamily: 'inherit', boxShadow: `3px 3px 0 ${ink}`, transition: 'all 0.12s' };
@@ -115,6 +117,8 @@ export default function LeaderboardPage() {
   const [page, setPage]       = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting]   = useState(false);
+  const [exportFailed, setExportFailed] = useState(false);
   const [me, setMe]           = useState<string | null>(null);
   const [deltas, setDeltas]   = useState<Record<string, number>>({});
 
@@ -145,6 +149,17 @@ export default function LeaderboardPage() {
   }, [page, period]);
 
   useEffect(() => { fetchLb(); }, [fetchLb]);
+
+  const handleExport = async () => {
+    setExporting(true);
+    setExportFailed(false);
+    try {
+      await exportLeaderboard(period, LB_PERIODS.find(p => p.key === period)!.label);
+    } catch (err) {
+      console.error('Leaderboard export failed', err);
+      setExportFailed(true);
+    } finally { setExporting(false); }
+  };
 
   // FLIP: when a refresh reshuffles the board, slide every row from where it
   // was to where it now is, then vibrate it on landing.
@@ -198,6 +213,7 @@ export default function LeaderboardPage() {
     prevTops.current = tops; prevRanks.current = ranks; prevKey.current = listKey;
   }, [lb, listKey, page]);
 
+  const exportDisabled = exporting || loading || !lb?.leaderboard.length;
   const totalPages = lb ? Math.ceil(lb.total / PER_PAGE) : 0;
 
   return (
@@ -229,7 +245,7 @@ export default function LeaderboardPage() {
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 24 }}>
           {LB_PERIODS.map(({ key, label }) => (
-            <button key={key} onClick={() => { setPeriod(key); setPage(0); }} style={{ ...periodPill, border: `3px solid ${period === key ? ink : 'rgba(240,236,224,0.18)'}`, background: period === key ? yellow : 'transparent', color: period === key ? bg : muted, boxShadow: period === key ? `3px 3px 0 ${ink}` : 'none' }}>
+            <button key={key} onClick={() => { setPeriod(key); setPage(0); setExportFailed(false); }} style={{ ...periodPill, border: `3px solid ${period === key ? ink : 'rgba(240,236,224,0.18)'}`, background: period === key ? yellow : 'transparent', color: period === key ? bg : muted, boxShadow: period === key ? `3px 3px 0 ${ink}` : 'none' }}>
               {label}
             </button>
           ))}
@@ -244,7 +260,21 @@ export default function LeaderboardPage() {
             <RefreshIcon spinning={refreshing} />
             {!isMobile && (refreshing ? 'Refreshing' : 'Refresh')}
           </button>
+          <button
+            onClick={handleExport}
+            disabled={exportDisabled}
+            title="Export leaderboard to Excel"
+            aria-label="Export leaderboard to Excel"
+            style={{ ...refreshBtn, background: green, opacity: exportDisabled ? 0.55 : 1, cursor: exporting || loading ? 'wait' : exportDisabled ? 'not-allowed' : 'pointer' }}
+          >
+            {exporting ? <RefreshIcon spinning /> : <DownloadIcon />}
+            {!isMobile && (exporting ? 'Exporting' : 'Export')}
+          </button>
         </div>
+
+        {exportFailed && (
+          <div role="alert" style={{ marginBottom: 16, color: coral, fontSize: '0.8rem', fontWeight: 700, textAlign: 'right' }}>Export failed. Try again.</div>
+        )}
 
         {loading ? (
           <div style={{ color: muted, fontFamily: 'ui-monospace, monospace', fontSize: '0.86rem', padding: '60px 0', textAlign: 'center', fontWeight: 600 }}>Loading...</div>
